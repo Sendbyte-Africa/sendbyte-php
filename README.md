@@ -49,6 +49,23 @@ $sendbyte->listEmails(['limit' => 20, 'status' => 'delivered']);
 
 `to`, `cc`, `bcc`, and `reply_to` accept a single address or an array. Pass `idempotency_key` to make retries safe, `scheduled_at` for future sends, and `template_id` with `variables` to render a server side template.
 
+### Batch
+
+```php
+$result = $sendbyte->sendEmailBatch([
+    ['from' => $sender, 'to' => 'amaka@halo.ng', 'subject' => 'Your payslip', 'html' => '<p>Hi Amaka</p>'],
+    ['from' => $sender, 'to' => 'tunde@halo.ng', 'subject' => 'Your payslip', 'html' => '<p>Hi Tunde</p>'],
+], 'payslips-2026-12');
+
+foreach ($result['data'] as $item) {
+    if ($item['error'] !== null) {
+        error_log($item['index'] . ': ' . $item['error']['message']);
+    }
+}
+```
+
+Send up to 100 emails in one call, without attachments. If one email is refused, the others still go out. If none is accepted, the call throws and `$e->details['data']` has the reason for each email. The second argument is an optional idempotency key for the whole batch.
+
 ### Domains
 
 ```php

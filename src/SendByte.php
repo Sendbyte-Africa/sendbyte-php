@@ -22,7 +22,7 @@ namespace SendByte;
  */
 class SendByte
 {
-    public const VERSION = '0.3.0';
+    public const VERSION = '0.4.0';
     public const SIGNATURE_HEADER = 'sendbyte-signature';
     private const DEFAULT_BASE_URL = 'https://api.sendbyte.africa';
     private const DEFAULT_MAX_ATTEMPTS = 3;
@@ -84,6 +84,19 @@ class SendByte
     public function sendEmail(array $params): array
     {
         return $this->request('POST', '/v1/emails', $params);
+    }
+
+    /**
+     * Send up to 100 emails in one call. Returns {accepted, rejected, data}; throws when none was accepted.
+     * @param list<array<string, mixed>> $emails
+     */
+    public function sendEmailBatch(array $emails, ?string $idempotencyKey = null): array
+    {
+        $key = $idempotencyKey ?? self::newIdempotencyKey();
+        if (preg_match('/[\r\n]/', $key) === 1) {
+            throw new SendByteException('validation_error', 'The idempotency key cannot contain line breaks.', 0);
+        }
+        return $this->request('POST', '/v1/emails/batch', array_values($emails), ['idempotency-key: ' . $key]);
     }
 
     public function getEmail(string $emailId): array
@@ -434,7 +447,8 @@ class SendByte
 
     /* ---------------- Internals ---------------- */
 
-    private function request(string $method, string $path, ?array $body = null): array
+    /** @param list<string> $extraHeaders */
+    private function request(string $method, string $path, ?array $body = null, array $extraHeaders = []): array
     {
         if ($method === 'POST' && $path === '/v1/emails' && $body !== null && !isset($body['idempotency_key'])) {
             $body['idempotency_key'] = self::newIdempotencyKey();
@@ -443,6 +457,7 @@ class SendByte
         $headers = [
             'authorization: Bearer ' . $this->apiKey,
             'user-agent: sendbyte-php/' . self::VERSION,
+            ...$extraHeaders,
         ];
         $payload = null;
         if ($body !== null) {
@@ -516,7 +531,8 @@ class SendByte
             $error['code'] ?? 'request_failed',
             $error['message'] ?? "Request failed with status {$status}",
             $status,
-            $error['docs_url'] ?? null
+            $error['docs_url'] ?? null,
+            is_array($error['details'] ?? null) ? $error['details'] : null
         );
     }
 

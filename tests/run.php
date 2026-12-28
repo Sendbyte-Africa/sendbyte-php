@@ -98,6 +98,41 @@ check($log->calls[0]['url'] === 'https://api.test/v1/emails', 'send hits /v1/ema
 check(in_array('authorization: Bearer sk_test_abc', $log->calls[0]['headers'], true), 'send carries bearer auth');
 check($log->calls[0]['body']['idempotency_key'] === 'order-1', 'send passes idempotency key');
 
+/* ---- batch ---- */
+
+$batch = ['accepted' => 1, 'rejected' => 0, 'data' => [['index' => 0, 'id' => 'em_1', 'status' => 'queued', 'error' => null]]];
+[$transport, $log] = fakeTransport(200, $batch);
+$client = new SendByte('sk_test_abc', 'https://api.test', $transport);
+$emails = [3 => ['from' => 'a@b.ng', 'to' => 'c@d.ng'], 7 => ['from' => 'a@b.ng', 'to' => 'e@f.ng']];
+check($client->sendEmailBatch($emails, 'run-1') === $batch, 'batch returns the result per email');
+check(callOf($log, 0) === ['POST', 'https://api.test/v1/emails/batch', array_values($emails)], 'batch posts a plain list, whatever the array keys');
+check(in_array('idempotency-key: run-1', $log->calls[0]['headers'], true), 'batch sends the caller idempotency key as a header');
+
+[$transport, $log] = sequenceTransport([[429, '{}', ['retry-after' => '0']], [200, json_encode($batch)]]);
+$client = new SendByte('sk_test_abc', 'https://api.test', $transport);
+$client->sendEmailBatch(array_values($emails));
+$keysSent = array_map(
+    fn (array $call): string => implode('', preg_grep('/^idempotency-key: [0-9a-f-]{36}$/', $call['headers'])),
+    $log->calls
+);
+check(count($keysSent) === 2 && $keysSent[0] !== '' && $keysSent[0] === $keysSent[1], 'batch retry reuses the generated key');
+
+$details = ['data' => [['index' => 0, 'id' => null, 'status' => 'rejected', 'error' => ['code' => 'validation_error', 'message' => 'to: bad']]]];
+[$transport, $unused] = fakeTransport(422, ['error' => ['code' => 'validation_error', 'message' => 'none', 'details' => $details]]);
+try {
+    (new SendByte('sk_test_abc', 'https://api.test', $transport))->sendEmailBatch(array_values($emails));
+    check(false, 'a fully refused batch should throw');
+} catch (SendByteException $e) {
+    check($e->details === $details, 'a fully refused batch exposes the reason for each email');
+}
+
+try {
+    $client->sendEmailBatch(array_values($emails), "run\r\nx-injected: 1");
+    check(false, 'a key with line breaks should throw');
+} catch (SendByteException $e) {
+    check($e->errorCode === 'validation_error', 'batch refuses an idempotency key with line breaks');
+}
+
 /* ---- list query ---- */
 
 [$transport, $log] = fakeTransport(200, ['data' => [], 'has_more' => false]);
@@ -272,7 +307,7 @@ $client->disableReceiving();
 $client->checkDomainReceiving('dom_1');
 check($raw[0][0] === '{}' && $raw[1][0] === '{}', 'empty bodies are sent as a JSON object');
 check(in_array('content-type: application/json', $raw[0][1], true), 'empty-object bodies carry the JSON content type');
-check(in_array('user-agent: sendbyte-php/0.3.0', $raw[0][1], true), 'user agent reports version 0.3.0');
+check(in_array('user-agent: sendbyte-php/0.4.0', $raw[0][1], true), 'user agent reports version 0.4.0');
 
 [$transport, $log] = fakeTransport(200, ['data' => [], 'has_more' => false, 'next_cursor' => null]);
 $client = new SendByte('sk_test_abc', 'https://api.test', $transport);
